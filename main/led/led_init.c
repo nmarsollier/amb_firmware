@@ -49,6 +49,9 @@ void led_init(void) {
         ESP_LOGE(TAG, "failed to create LED mutex");
     }
 
+    /* Create the persistent beacon timer once (never deleted). */
+    led_beacon_init();
+
     /* Set the initial NORMAL color; led_set_state() skips it because the default
      * state is already NORMAL, so the WS2812 would otherwise never light. */
     led_set_color(LED_NORMAL_R, LED_NORMAL_G, LED_NORMAL_B);

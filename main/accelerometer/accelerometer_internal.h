@@ -22,9 +22,14 @@
 #define ADXL345_REG_DATA_FORMAT   0x31
 #define ADXL345_REG_POWER_CTL     0x2D
 #define ADXL345_POWER_CTL_MEASURE 0x08
+#define ADXL345_REG_INT_SOURCE    0x30
 #define ADXL345_REG_DATAX0        0x32
+#define ADXL345_REG_DATAZ1        0x37
 #define ADXL345_REG_FIFO_CTL      0x38
 #define ADXL345_REG_FIFO_STATUS   0x39
+
+/* INT_SOURCE bit 0: new data replaced unread data (a sample was lost). */
+#define ADXL345_INT_OVERRUN       0x01
 
 #define ADXL345_BW_RATE_100HZ     0x0A
 #define ADXL345_FIFO_MODE_STREAM  0x80

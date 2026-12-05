@@ -6,7 +6,7 @@
  *
  * Sampling runs in a dedicated FreeRTOS task that drains the ADXL345 FIFO every
  * 10 ms. Acceleration is high-passed at 5 Hz (removing gravity/DC) and
- * integrated to velocity. vibration_take_reading() returns the figures for the
+ * integrated to velocity. vibration_take_snapshot() returns the figures for the
  * period since the previous read and resets the accumulators (the latching peaks
  * flag whether a large vibration happened between reads).
  */
@@ -36,6 +36,7 @@ static const char *TAG = "VIBRATION";
 #define VIB_TASK_PRIORITY       10
 #define VIB_TASK_CORE           1
 #define VIB_FIFO_MAX_SAMPLES    32
+#define VIB_SAMPLE_PERIOD_US    (1000000 / VIB_SAMPLE_RATE_HZ)  /* 10000 µs */
 
 /* Derived DSP constants (compile time). */
 #define PI_F            3.14159265358979f
@@ -224,14 +225,33 @@ static void compute_reading(VibrationReading *out) {
 static void vibration_poll(void) {
     uint8_t entries = 0;
     AccelSample buf[VIB_FIFO_MAX_SAMPLES];
+    bool overrun = false;
     esp_err_t err = ESP_ERR_INVALID_STATE;
     if (s_sensor_ready) {
+        /* Capture the poll start before the occupancy read: the budget is the
+         * free-slot fill time from this point, with no credit for slots the
+         * drain may not have released during a preemption. */
+        int64_t poll_start = esp_timer_get_time();
         err = accelerometer_fifo_entries(&entries);
         if (err == ESP_OK && entries > 0) {
             if (entries > VIB_FIFO_MAX_SAMPLES) {
                 err = ESP_ERR_INVALID_RESPONSE;
             } else {
-                err = accelerometer_read_fifo(buf, entries);
+                /* Read the Overrun flag BEFORE consuming the FIFO: the ADXL345
+                 * clears it when the DATA registers are read.  A set flag means
+                 * the FIFO filled since the last drain — continuity uncertain,
+                 * not a proven sample count lost. */
+                err = accelerometer_fifo_overrun(&overrun);
+                if (err == ESP_OK) {
+                    err = accelerometer_read_fifo(buf, entries);
+                    /* Conservative: the whole acquisition (occupancy + overrun +
+                     * drain) must finish within the free-slot fill time; no
+                     * credit for slots the drain may not have released. */
+                    if (esp_timer_get_time() - poll_start >
+                        (int64_t)(VIB_FIFO_MAX_SAMPLES - entries) * VIB_SAMPLE_PERIOD_US) {
+                        overrun = true;   /* continuity uncertain */
+                    }
+                }
             }
         }
     }
@@ -241,13 +261,22 @@ static void vibration_poll(void) {
     if (err == ESP_OK) {
         s_consec_fail = 0;
         if (entries > 0) {
-            /* A long gap invalidates both the interval and the filter state. */
-            if (now - s_last_sample_us >= VIB_STALE_US || s_failed) {
+            if (overrun) {
+                /* The FIFO overflowed (or the drain was interrupted): the block
+                 * is not contiguous, so discard it entirely and reset, then
+                 * resume from a trustworthy sequence on the next poll. */
                 reset_accumulators();
                 s_first_sample = true;
-            }
-            for (uint8_t i = 0; i < entries; i++) {
-                process_sample(&buf[i]);
+            } else {
+                if (now - s_last_sample_us >= VIB_STALE_US || s_failed) {
+                    /* A long gap (or recovery) made the filter state stale: reset
+                     * and re-seed from this fresh block. */
+                    reset_accumulators();
+                    s_first_sample = true;
+                }
+                for (uint8_t i = 0; i < entries; i++) {
+                    process_sample(&buf[i]);
+                }
             }
             s_last_sample_us = now;
             s_failed = false;
@@ -333,7 +362,15 @@ void vibration_init(void) {
     }
 }
 
-void vibration_take_reading(VibrationReading *out) {
+bool vibration_get_healthy(void) {
+    if (s_mutex == NULL) return false;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    bool healthy = s_enabled && !s_failed;
+    xSemaphoreGive(s_mutex);
+    return healthy;
+}
+
+void vibration_take_snapshot(VibrationSnapshot *out) {
     if (out == NULL) {
         return;
     }
@@ -343,48 +380,35 @@ void vibration_take_reading(VibrationReading *out) {
     }
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
+    out->enabled = s_enabled;
+    out->healthy = s_enabled && !s_failed;
     if (s_enabled && !s_failed) {
-        compute_reading(out);
+        compute_reading(&out->reading);   /* captures and resets the accumulators */
     }
     xSemaphoreGive(s_mutex);
 }
 
-bool vibration_get_enabled(void) {
-    if (s_mutex == NULL) return false;
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
-    bool enabled = s_enabled;
-    xSemaphoreGive(s_mutex);
-    return enabled;
-}
-
-bool vibration_get_healthy(void) {
-    if (s_mutex == NULL) return false;
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
-    bool healthy = s_enabled && !s_failed;
-    xSemaphoreGive(s_mutex);
-    return healthy;
-}
-
-void vibration_get_orientation(OrientationReading *out) {
+void vibration_take_orientation_snapshot(OrientationSnapshot *out) {
     if (out == NULL) {
         return;
     }
-    out->pitch_deg = 0.0f;
-    out->roll_deg = 0.0f;
-    out->ax_g = out->ay_g = out->az_g = 0.0f;
+    memset(out, 0, sizeof(*out));
     if (s_mutex == NULL) {
         return;
     }
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    if (!s_enabled || s_failed) {
-        xSemaphoreGive(s_mutex);
-        return;
+    out->enabled = s_enabled;
+    /* Orientation is only trustworthy once a sample has reinitialised the DSP
+     * (s_first_sample); a block discard re-arms it, so the previous gravity must
+     * not be published as healthy. */
+    out->healthy = s_enabled && !s_failed && !s_first_sample;
+    if (out->healthy) {
+        out->orientation.ax_g = s_grav_x;
+        out->orientation.ay_g = s_grav_y;
+        out->orientation.az_g = s_grav_z;
+        out->orientation.pitch_deg = atan2f(s_grav_x, sqrtf(s_grav_y * s_grav_y + s_grav_z * s_grav_z)) * RAD_TO_DEG;
+        out->orientation.roll_deg  = atan2f(s_grav_y, sqrtf(s_grav_x * s_grav_x + s_grav_z * s_grav_z)) * RAD_TO_DEG;
     }
-    out->ax_g = s_grav_x;
-    out->ay_g = s_grav_y;
-    out->az_g = s_grav_z;
-    out->pitch_deg = atan2f(s_grav_x, sqrtf(s_grav_y * s_grav_y + s_grav_z * s_grav_z)) * RAD_TO_DEG;
-    out->roll_deg  = atan2f(s_grav_y, sqrtf(s_grav_x * s_grav_x + s_grav_z * s_grav_z)) * RAD_TO_DEG;
     xSemaphoreGive(s_mutex);
 }

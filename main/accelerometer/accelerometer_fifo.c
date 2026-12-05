@@ -50,3 +50,20 @@ esp_err_t accelerometer_fifo_entries(uint8_t *out) {
     }
     return err;
 }
+
+esp_err_t accelerometer_fifo_overrun(bool *overrun) {
+    if (overrun == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!accel_sensor.present || accel_sensor.dev_handle == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint8_t status = 0;
+    esp_err_t err = accelerometer_read_register(&accel_sensor, ADXL345_REG_INT_SOURCE,
+                                                &status);
+    if (err != ESP_OK) {
+        return err;   /* continuity unknown: the caller treats this as a fault */
+    }
+    *overrun = (status & ADXL345_INT_OVERRUN) != 0;
+    return ESP_OK;
+}

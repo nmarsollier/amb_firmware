@@ -12,12 +12,15 @@
  * response never mixes a new temperature with a stale humidity.
  */
 
-/* One coherent ambient measurement. */
+/* One coherent ambient measurement.  `valid` means the last read succeeded;
+ * `present` means the sensor answered its last probe (at boot or during
+ * recovery).  Both are guarded by the environment mutex. */
 typedef struct {
     float ambient_c;
     float humidity_pct;
     float dew_point_c;
     bool valid;
+    bool present;
 } EnvironmentReading;
 
 void environment_init(void);
@@ -30,7 +33,3 @@ bool environment_ambient_valid(void);
 
 /* Coherent snapshot of the last measurement, taken atomically. */
 EnvironmentReading environment_get_reading(void);
-
-float environment_get_ambient_c(void);
-float environment_get_humidity_pct(void);
-float environment_get_dew_point_c(void);

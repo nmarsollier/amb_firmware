@@ -29,15 +29,6 @@ esp_err_t accelerometer_init(void);
  * the sampling task, with no concurrent reads. Also retries an absent sensor. */
 esp_err_t accelerometer_recover(void);
 
-/* True once the sensor answered the boot probe. */
-bool accelerometer_is_present(void);
-
-/*
- * Read one sample (x/y/z in g). Returns ESP_OK and fills `out`, or an error
- * if the sensor is absent or the I2C transaction fails.
- */
-esp_err_t accelerometer_read_sample(AccelSample *out);
-
 /*
  * Read `n_samples` samples from the FIFO and convert them to g.
  * Returns ESP_OK on success.
@@ -46,3 +37,10 @@ esp_err_t accelerometer_read_fifo(AccelSample *samples, size_t n_samples);
 
 /* Number of samples currently available in the FIFO (0-32). */
 esp_err_t accelerometer_fifo_entries(uint8_t *out);
+
+/* Report the Overrun flag (INT_SOURCE bit 0).  It is set when new data replaces
+ * unread data (in stream mode, when the FIFO fills) and is cleared by reading
+ * the DATA registers, so it MUST be read before consuming the FIFO.  Returns
+ * ESP_OK and sets *overrun, or an error when the register read fails (continuity
+ * is then unknown). */
+esp_err_t accelerometer_fifo_overrun(bool *overrun);

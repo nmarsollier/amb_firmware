@@ -61,6 +61,10 @@ sdkconfig.old
 
 managed_components/
 
+# Host unit-test binaries (built by `make -C test/proto_unit test`)
+test/proto_unit/test_proto
+test/proto_unit/test_dispatch
+
 # macOS
 .DS_Store
 **/.DS_Store

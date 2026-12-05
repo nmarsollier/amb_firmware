@@ -19,3 +19,7 @@ esp_err_t usb_cdc_rx_task_start(void);
 void usb_cdc_tx_reset(void);
 /* Apply a pending reset from the RX task before dispatching new requests. */
 void usb_cdc_tx_service(void);
+/* Request an RX FIFO flush (DTR deassert) — deferred to the RX task. */
+void usb_cdc_rx_reset(void);
+/* Apply a pending RX flush from the RX task before draining. */
+void usb_cdc_rx_service(void);

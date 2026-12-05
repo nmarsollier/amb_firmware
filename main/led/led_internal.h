@@ -42,10 +42,18 @@ extern SemaphoreHandle_t led_mutex;
 /* Set the WS2812 color (RGB). */
 void led_set_color(uint8_t r, uint8_t g, uint8_t b);
 
-/* Start / stop the beacon animation (red blink, error). */
+/* Set the WS2812 color (RGB) assuming led_mutex is already held.  Used by the
+ * beacon tick so the color and the timer re-arm share one critical section. */
+void led_set_color_locked(uint8_t r, uint8_t g, uint8_t b);
+
+/* Create the persistent beacon timer once (never deleted).  A failure leaves the
+ * handle NULL; led_beacon_start() then falls back to a solid color. */
+void led_beacon_init(void);
+
+/* Start / stop the beacon animation (green blink, error). */
 void led_beacon_start(void);
 void led_beacon_stop(void);
 
-/* Internal: apply a state transition (green / red beacon). Only called from
- * led_update() — not part of the public API. */
+/* Internal: apply a state transition (solid green / green beacon). Only called
+ * from led_update() — not part of the public API. */
 void led_set_state(LedState state);

@@ -30,10 +30,11 @@ static void usb_cdc_rx_event(int itf, cdcacm_event_t *event) {
 static void usb_cdc_line_state(int itf, cdcacm_event_t *event) {
     (void) itf;
     bool dtr = event->line_state_changed_data.dtr;
-    if (dtr) {
-        /* Ask the RX worker to clear the previous session's queued bytes.
-         * Never wait for its TX mutex from the TinyUSB task. */
-        usb_cdc_tx_reset();
+    /* Either transition ends the session: clear queued TX bytes and flush stale
+     * RX bytes before the next acquisition (never block the TinyUSB task). */
+    usb_cdc_tx_reset();
+    if (!dtr) {
+        usb_cdc_rx_reset();
     }
     if (s_conn_fn != NULL) {
         s_conn_fn(dtr, s_conn_arg);
