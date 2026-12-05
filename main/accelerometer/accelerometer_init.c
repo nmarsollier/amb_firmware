@@ -20,10 +20,6 @@ static const char *TAG = "ACCELEROMETER_INIT";
 
 AccelSensor accel_sensor;
 
-bool accelerometer_is_present(void) {
-    return accel_sensor.present;
-}
-
 esp_err_t accelerometer_read_register(const AccelSensor *sensor, uint8_t reg, uint8_t *value) {
     return i2c_master_transmit_receive(sensor->dev_handle, &reg, 1, value, 1, ACCEL_TIMEOUT_MS);
 }
@@ -71,6 +67,20 @@ static esp_err_t configure_sensor(AccelSensor *sensor) {
         if (value != cfg[i].val) {
             return ESP_ERR_INVALID_STATE;
         }
+    }
+
+    /* Clear any stale DATA_READY/Overrun flag so the first poll does not treat it
+     * as a fresh discontinuity: the ADXL345 clears these when the DATA registers
+     * are read (not INT_SOURCE).  A single multi-byte read preserves the sample;
+     * per-register 1-byte reads could discard the other bytes (Retrieving Data
+     * from FIFO). */
+    uint8_t data_reg = ADXL345_REG_DATAX0;
+    uint8_t dummy[6] = { 0 };
+    if (i2c_master_transmit_receive(sensor->dev_handle, &data_reg, 1, dummy,
+                                    sizeof(dummy), ACCEL_TIMEOUT_MS) != ESP_OK) {
+        /* Best-effort clear; a failure means the first poll may discard one
+         * block, then the next DATA read clears the flag. */
+        ESP_LOGW(TAG, "failed to clear stale DATA flag");
     }
 
     ESP_LOGI(TAG, "ADXL345 at 0x%02X ready", sensor->address);

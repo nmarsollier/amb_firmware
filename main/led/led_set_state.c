@@ -29,21 +29,15 @@ static bool s_pending;
 
 /* ── Internal API ──────────────────────────────────────────── */
 
-void led_set_color(uint8_t r, uint8_t g, uint8_t b) {
-    /* Never transmit unsynchronised: if the mutex failed to initialise there is
-     * no way to guarantee s_rgb is not overwritten mid-transmission. */
-    if (led_mutex == NULL) {
-        return;
-    }
-    if (xSemaphoreTake(led_mutex, portMAX_DELAY) != pdTRUE) {
-        return;
-    }
-
+/* Apply the color assuming led_mutex is already held.  Split out of
+ * led_set_color() so the beacon tick can set the color and re-arm its timer in
+ * one critical section, keeping the animation atomic with respect to
+ * led_beacon_stop(). */
+void led_set_color_locked(uint8_t r, uint8_t g, uint8_t b) {
     /* If the previous transmission is still pending, drop this update rather
      * than overwrite s_rgb while RMT is still reading it. */
     if (s_pending) {
         if (rmt_tx_wait_all_done(led_tx_chan, 0) != ESP_OK) {
-            xSemaphoreGive(led_mutex);
             return;
         }
         s_pending = false;
@@ -66,6 +60,19 @@ void led_set_color(uint8_t r, uint8_t g, uint8_t b) {
     } else {
         ESP_LOGW(TAG, "rmt_transmit failed: %s", esp_err_to_name(err));
     }
+}
+
+void led_set_color(uint8_t r, uint8_t g, uint8_t b) {
+    /* Never transmit unsynchronised: if the mutex failed to initialise there is
+     * no way to guarantee s_rgb is not overwritten mid-transmission. */
+    if (led_mutex == NULL) {
+        return;
+    }
+    if (xSemaphoreTake(led_mutex, portMAX_DELAY) != pdTRUE) {
+        return;
+    }
+
+    led_set_color_locked(r, g, b);
 
     xSemaphoreGive(led_mutex);
 }

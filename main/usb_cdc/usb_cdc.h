@@ -38,6 +38,13 @@ typedef void (*usb_cdc_conn_fn)(bool connected, void *arg);
 /* Register a callback invoked on host connect/disconnect (DTR change). */
 void usb_cdc_set_conn_callback(usb_cdc_conn_fn cb, void *arg);
 
+/* Callback invoked by the RX task once, before each drain, so the protocol can
+ * apply deferred session resets before acquiring new bytes. */
+typedef void (*usb_cdc_service_fn)(void *arg);
+
+/* Register the pre-drain service callback. */
+void usb_cdc_set_service_callback(usb_cdc_service_fn cb, void *arg);
+
 /*
  * Wait up to one second for space, then queue the complete frame and flush.
  * Returns false on disconnect or timeout without queueing a partial frame.

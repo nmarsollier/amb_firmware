@@ -50,7 +50,12 @@ bool usb_cdc_send(const uint8_t *data, size_t len) {
            tud_cdc_n_connected(TINYUSB_CDC_ACM_0)) {
         /* A single writer owns the mutex; TinyUSB only frees FIFO space.
          * Wait before queueing ANY bytes so timeout cannot truncate a frame. */
-        if (tud_cdc_n_write_available(TINYUSB_CDC_ACM_0) >= len) {
+        if (tud_cdc_n_write_available(TINYUSB_CDC_ACM_0) >= len
+            && !atomic_load(&s_reset_pending)) {
+            /* Re-checked immediately before the write so a teardown that raced
+             * the loop condition does not queue a stale-session response.  Any
+             * residual bytes are dropped by write_flush when the port is closed
+             * and cleared by usb_cdc_tx_service on the next reconnect. */
             size_t queued = tinyusb_cdcacm_write_queue(TINYUSB_CDC_ACM_0, data, len);
             sent = (queued == len);
             s_tx_failed = (queued > 0 && !sent);

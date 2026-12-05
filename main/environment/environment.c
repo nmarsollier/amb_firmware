@@ -9,6 +9,7 @@
 #include <math.h>
 
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "sht31.h"
 
 #include "freertos/FreeRTOS.h"
@@ -20,10 +21,20 @@ static const char *TAG = "ENVIRONMENT";
 #define AMBIENT_C_SEED  25.0f
 #define HUMIDITY_SEED   50.0f
 
+/* Autonomous recovery cadence: re-probe the SHT31 at most once per second,
+ * after this many consecutive failed read cycles. */
+#define ENV_RECOVER_US     1000000
+#define ENV_FAIL_THRESHOLD 2
+
 static float s_ambient_c;
 static float s_humidity_pct;
 static float s_dew_point_c;
 static bool  s_ambient_valid;
+static bool  s_ambient_present;
+
+static uint32_t s_consec_fail;
+static int64_t  s_last_recover_us;
+static bool     s_was_healthy;
 
 /* Guards the four cached fields so environment_get_reading() returns a coherent
  * snapshot (all from the same measurement). */
@@ -48,6 +59,11 @@ void environment_init(void) {
     s_humidity_pct = HUMIDITY_SEED;
     s_dew_point_c = dew_point_c(s_ambient_c, s_humidity_pct);
     s_ambient_valid = false;
+    s_ambient_present = false;
+
+    s_consec_fail = 0;
+    s_last_recover_us = esp_timer_get_time();
+    s_was_healthy = false;
 
     s_mutex = xSemaphoreCreateMutex();
     if (s_mutex == NULL) {
@@ -55,7 +71,7 @@ void environment_init(void) {
     }
 
     if (sht31_init() != ESP_OK) {
-        ESP_LOGW(TAG, "SHT31 unavailable — ambient/humidity reporting disabled");
+        ESP_LOGW(TAG, "SHT31 unavailable at boot — will keep retrying");
     }
 
     environment_update();
@@ -77,7 +93,48 @@ void environment_update(void) {
         ok = (err == ESP_OK);
     }
 
+    /* Track consecutive failures and attempt bounded autonomous recovery, so a
+     * sensor absent at boot (or failing persistently) comes back without a
+     * reboot. */
+    if (ok) {
+        s_consec_fail = 0;
+    } else if (s_consec_fail < ENV_FAIL_THRESHOLD) {
+        s_consec_fail++;
+    }
+
+    if ((!sht31_is_present() || s_consec_fail >= ENV_FAIL_THRESHOLD)
+        && (esp_timer_get_time() - s_last_recover_us) >= ENV_RECOVER_US) {
+        s_last_recover_us = esp_timer_get_time();
+        if (sht31_recover() == ESP_OK) {
+            /* I²C availability is back (probe OK).  A valid measurement is a
+             * separate condition: read it now and only then reset the failure
+             * counter and count the recovery. */
+            esp_err_t err = sht31_read(&t, &h);
+            if (err != ESP_OK) {
+                err = sht31_read(&t, &h);
+            }
+            ok = (err == ESP_OK);
+            if (ok) {
+                s_consec_fail = 0;
+            }
+        }
+    }
+
+    /* Report the healthy/unhealthy transition once, never per recovery attempt. */
+    if (ok != s_was_healthy) {
+        s_was_healthy = ok;
+        if (ok) {
+            ESP_LOGI(TAG, "SHT31 measurement available");
+        } else {
+            ESP_LOGW(TAG, "SHT31 measurement unavailable");
+        }
+    }
+
+    /* Capture the current presence (post-recovery) for the snapshot. */
+    bool present = sht31_is_present();
+
     if (s_mutex != NULL && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
+        s_ambient_present = present;
         if (ok) {
             s_ambient_c = t;
             s_humidity_pct = h;
@@ -106,34 +163,8 @@ EnvironmentReading environment_get_reading(void) {
         r.humidity_pct = s_humidity_pct;
         r.dew_point_c = s_dew_point_c;
         r.valid = s_ambient_valid;
+        r.present = s_ambient_present;
         xSemaphoreGive(s_mutex);
     }
     return r;
-}
-
-float environment_get_ambient_c(void) {
-    if (s_mutex != NULL && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
-        float v = s_ambient_c;
-        xSemaphoreGive(s_mutex);
-        return v;
-    }
-    return s_ambient_c;
-}
-
-float environment_get_humidity_pct(void) {
-    if (s_mutex != NULL && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
-        float v = s_humidity_pct;
-        xSemaphoreGive(s_mutex);
-        return v;
-    }
-    return s_humidity_pct;
-}
-
-float environment_get_dew_point_c(void) {
-    if (s_mutex != NULL && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
-        float v = s_dew_point_c;
-        xSemaphoreGive(s_mutex);
-        return v;
-    }
-    return s_dew_point_c;
 }

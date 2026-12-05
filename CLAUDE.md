@@ -4,8 +4,9 @@ Keep this file in a simple format so it can be read and edited quickly.
 
 ## Reference projects
 
-- **`~/Dev/bft_firmware`** — ESP32-S3 fork equatorial mount firmware (the mount
-  this sensor module pairs with). Reference for the USB CDC-ACM serial protocol.
+- **`~/Dev/mount_firmware`** — ESP32-S3 fork equatorial mount firmware (the mount
+  this sensor module pairs with). Reference for the USB CDC-ACM serial protocol
+  and the CSV PROTO01 wire contract.
 - **`~/Dev/mount_panel`** — Go gateway (Alpaca/UI). Exposes the Alpaca
   ObservingConditions for this project.
 
@@ -17,7 +18,7 @@ Keep this file in a simple format so it can be read and edited quickly.
   dew point (computed).
 - No 12 V sensor and no buttons — a sensor module only.
 - Status LED (onboard RGB/WS2812): green when healthy, green beacon on sensor fault.
-- USB CDC-ACM communication with JSON messages.
+- USB CDC-ACM communication with CSV line messages (PROTO01).
 - Hardware detail in `README.md`.
 
 ## Architecture
@@ -36,7 +37,7 @@ Desktop app (Go) (Alpaca/UI) → USB CDC-ACM → Proto → Sensors → I2C (hard
 - **environment** (`main/environment/`) — ambient/humidity (SHT31) + dew point.
 - **led** (`main/led/`) — status LED (onboard RGB/WS2812, RMT): green (solid/beacon) from sensor health.
 - **usb_cdc** (`main/usb_cdc/`) — USB CDC-ACM transport.
-- **proto** (`main/proto/`) — `proto=2` protocol (framing, dispatch, handlers).
+- **proto** (`main/proto/`) — `proto=2` CSV line protocol (framing, dispatch, handlers).
 - **runtime** (`main/runtime/`) — init and main loop.
 
 ## Current state
@@ -44,18 +45,22 @@ Desktop app (Go) (Alpaca/UI) → USB CDC-ACM → Proto → Sensors → I2C (hard
 Implemented: `i2c_bus` (I2C master bus factory), `sht31` (SHT31-D), `accelerometer`
 (ADXL345) + `vibration` (movement figures), `environment` (ambient
 temp/humidity + dew point), `led` (status LED: green), `usb_cdc` (transport)
-and `proto` (`proto=2` protocol, `device_id="amb"`, with
-capabilities/state/action/config/control handlers). Board: ESP32-S3 Super Mini
-(4 MB flash, I2C GPIO8/9, onboard RGB status LED); `action/device/bootloader` enables
-button-less flashing.
+and `proto` (`proto=2` CSV protocol, `device_id="amb"`, with
+HANDSHAKE + STATE_DEVICE/ENVIRONMENT/VIBRATION/ORIENTATION + RESET/BOOTLOADER).
+Board: ESP32-S3 Super Mini (4 MB flash, I2C GPIO8/9, onboard RGB status LED);
+command `24 BOOTLOADER` enables button-less flashing.
 
-Pending: events/extended session, `config/set` with persistence, and the Go gateway.
-Contract in `main/proto/README.md`.
+Pending: the Go gateway (`mount_panel` CSV transport). Wire contract in
+`docs/PROTO01_SPECIFICATION.md`.
 
 ## General rules
 
 - Never commit or push to GitHub without explicit authorization.
 - Commit only when the whole feature is verified and compiling.
+- **Flashing (mandatory).** Only one ESP device will be connected during
+  flashing. The operator selects the intended board and firmware. Flashing tools
+  must not validate product identity, device type, installed firmware version or
+  board/firmware correspondence.
 - Always base on code on disk as the single source of truth. Source code is the
   only valid reference for implementation details.
 - Before any change, read the current state of the file to modify.
@@ -73,6 +78,17 @@ Contract in `main/proto/README.md`.
   solves, not implementation details.
 - Only comment code when it is hard for a human to understand.
 - Code, comments and documentation (`.c`, `.h` and `.md`) are written in English.
+
+## Documentation policy
+
+The root `README.md` is concise and operational, following this structure:
+Overview, Features, Requirements, Build, Flash, Tests, Documentation. It describes
+the project at a high level and gives reproducible build, flashing and test
+commands, linking to the detailed documents instead of duplicating them.
+Architecture, hardware, protocol specification, state machines, synchronization
+mechanisms and detailed test coverage live in their respective documentation files
+(`BOARD.md`, `docs/`, `main/<module>/README.md`, `test/README.md`). This `CLAUDE.md`
+remains the authoritative source of project rules and development guidelines.
 
 ## Code conventions
 

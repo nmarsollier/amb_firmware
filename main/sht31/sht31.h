@@ -19,8 +19,16 @@
  */
 esp_err_t sht31_init(void);
 
-/* True once the sensor answered the boot probe. */
+/* True when the sensor last answered a probe (at boot or during autonomous
+ * recovery); it can change during operation. */
 bool sht31_is_present(void);
+
+/*
+ * Re-probe the sensor on the existing bus/device handles (or re-initialise from
+ * scratch when they were never created).  Returns ESP_OK when the sensor is
+ * present, or an error otherwise.  Mirrors accelerometer_recover().
+ */
+esp_err_t sht31_recover(void);
 
 /*
  * Run one single-shot measurement and fill `temp_c` / `humidity_pct`.

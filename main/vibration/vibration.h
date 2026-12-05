@@ -7,7 +7,7 @@
  * movement figures accumulated since the previous read: acceleration RMS/peak
  * (milli-g) and velocity RMS/peak (µm/s), plus an ISO 10816-1 severity zone.
  *
- * Sampling runs in a dedicated FreeRTOS task. vibration_take_reading() returns
+ * Sampling runs in a dedicated FreeRTOS task. vibration_take_snapshot() returns
  * the figures for the period since the previous call and resets the
  * accumulators, so each read reflects only new vibrations. A missing sensor or
  * sustained I2C fault leaves the module disabled and, through the led module,
@@ -25,14 +25,8 @@ typedef struct {
 
 void vibration_init(void);
 
-/* Snapshot the figures accumulated since the previous call, then reset them.
- * Thread-safe. */
-void vibration_take_reading(VibrationReading *out);
-
-bool vibration_get_enabled(void);
-
 /* True when the ADXL345 is present and its reads are not currently failing —
- * the signal the led module uses to flag a sensor error. */
+ * the signal the led module and STATE_DEVICE use to flag a sensor error. */
 bool vibration_get_healthy(void);
 
 /* Orientation (rotation angles) from the gravity vector. */
@@ -44,5 +38,23 @@ typedef struct {
     float az_g;       /* gravity, Z axis (g) */
 } OrientationReading;
 
-/* Snapshot the current orientation (gravity low-passed over ~1 s). */
-void vibration_get_orientation(OrientationReading *out);
+/* One coherent snapshot: availability, health and the accumulated figures,
+ * captured (and the accumulators reset) atomically under the vibration mutex.
+ * `reading.valid` is the single validity indicator (false when no samples were
+ * accumulated since the previous snapshot). */
+typedef struct {
+    bool enabled;
+    bool healthy;
+    VibrationReading reading;
+} VibrationSnapshot;
+
+void vibration_take_snapshot(VibrationSnapshot *out);
+
+/* One coherent snapshot of the current orientation plus availability/health. */
+typedef struct {
+    bool enabled;
+    bool healthy;
+    OrientationReading orientation;
+} OrientationSnapshot;
+
+void vibration_take_orientation_snapshot(OrientationSnapshot *out);

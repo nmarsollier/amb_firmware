@@ -6,7 +6,6 @@
 
 #include "esp_err.h"
 #include "esp_log.h"
-#include "nvs_flash.h"
 
 #include "environment.h"
 #include "led.h"
@@ -22,13 +21,6 @@ static const char *TAG = "RUNTIME_SETUP";
  * the USB transport online so the module starts in a usable state.
  */
 void setup_init(void) {
-    esp_err_t nvs_result = nvs_flash_init();
-    if (nvs_result == ESP_ERR_NVS_NO_FREE_PAGES || nvs_result == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        nvs_result = nvs_flash_init();
-    }
-    ESP_ERROR_CHECK(nvs_result);
-
     led_init();
 
     /* ADXL345 first, before the SHT31: the SHT31's clock stretching can
